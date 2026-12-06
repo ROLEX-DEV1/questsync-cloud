@@ -124,6 +124,18 @@
                 </div>
                 <div class="token-format-hint" id="tokenFormatHint" aria-live="polite"></div>
 
+                <!-- Optional Bypass Coupon Row -->
+                <div class="coupon-input-row">
+                    <div class="coupon-input-wrap">
+                        <svg class="coupon-icon-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
+                            <line x1="7" y1="7" x2="7.01" y2="7"></line>
+                        </svg>
+                        <input type="text" id="couponInput" placeholder="Optional coupon code (bypass server requirement)..." autocomplete="off" spellcheck="false" maxlength="32">
+                    </div>
+                    <span class="coupon-optional-tag">OPTIONAL</span>
+                </div>
+
                 <!-- Action Links -->
                 <div class="deck-quick-actions">
                     <button id="btnOpenBulkModal" class="action-link">
@@ -340,6 +352,9 @@
             <div class="modal-content">
                 <p class="modal-help">Enter multiple Discord tokens (one per line). The engine will enqueue them and assign them sequentially to available worker cores.</p>
                 <textarea id="bulkTokensArea" rows="7" placeholder="Paste tokens here (one per line)..." spellcheck="false"></textarea>
+                <div class="coupon-input-wrap" style="margin-top:4px;">
+                    <input type="text" id="bulkCouponInput" placeholder="Optional coupon code (1 use per account)..." autocomplete="off" spellcheck="false" maxlength="32">
+                </div>
                 <div class="modal-row">
                     <span class="badge-detect" id="bulkCountPreview">0 accounts parsed</span>
                     <button id="btnLoadFromTokensTxt" class="btn-subtle">Load tokens.txt</button>
@@ -455,6 +470,23 @@
                         <span class="setting-val">5 Cores</span>
                     </div>
 
+                    <!-- Coupon Code Manager -->
+                    <div class="admin-coupon-section">
+                        <div class="admin-section-head">
+                            <strong>Bypass Coupon Codes</strong>
+                            <span class="coupon-optional-tag">GUILD BYPASS</span>
+                        </div>
+                        <div class="admin-coupon-form">
+                            <input type="text" id="newCouponCode" placeholder="CODE (e.g. VIP2026)" autocomplete="off" spellcheck="false" maxlength="32">
+                            <input type="number" id="newCouponUses" min="1" max="100000" value="5" title="Number of uses">
+                            <button type="button" id="btnGenCouponCode" class="btn-subtle" title="Generate random code">Random</button>
+                            <button type="button" id="btnCreateCoupon" class="btn-primary-glow" style="padding:8px 14px;">Create</button>
+                        </div>
+                        <div class="admin-coupons-list" id="adminCouponsList">
+                            <p class="empty-notice">No coupons created yet.</p>
+                        </div>
+                    </div>
+
                     <div class="danger-zone">
                         <button id="btnExportBackup" class="btn-subtle" style="width:100%;padding:10px;">Export Stats &amp; Visitors Backup (.json)</button>
                         <button id="btnRestoreBackup" class="btn-subtle" style="width:100%;padding:10px;">Restore Stats &amp; Visitors Backup (.json)</button>
@@ -490,6 +522,10 @@
                         </svg>
                         <span id="joinServerBtnLabel">Join Discord Server</span>
                     </a>
+                </div>
+                <div class="join-server-coupon-box" id="joinServerCouponBox">
+                    <input type="text" id="joinServerCouponInput" placeholder="Have a coupon code? Enter to bypass..." autocomplete="off" spellcheck="false" maxlength="32">
+                    <button type="button" id="btnApplyCouponRetry" class="btn-subtle">Apply &amp; Start</button>
                 </div>
             </div>
             <div class="modal-bottom">

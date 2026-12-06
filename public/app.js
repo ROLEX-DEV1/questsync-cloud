@@ -83,6 +83,7 @@
     const elements = {
         tokenInput:               document.getElementById('tokenInput'),
         tokenFormatHint:          document.getElementById('tokenFormatHint'),
+        couponInput:              document.getElementById('couponInput'),
         btnStartQuesting:         document.getElementById('btnStartQuesting'),
         btnToggleTokenVisibility: document.getElementById('btnToggleTokenVisibility'),
         btnSoundToggle:           document.getElementById('btnSoundToggle'),
@@ -123,6 +124,7 @@
 
         bulkModal:                document.getElementById('bulkModal'),
         bulkTokensArea:           document.getElementById('bulkTokensArea'),
+        bulkCouponInput:          document.getElementById('bulkCouponInput'),
         bulkCountPreview:         document.getElementById('bulkCountPreview'),
         btnSubmitBulk:            document.getElementById('btnSubmitBulk'),
         btnLoadFromTokensTxt:     document.getElementById('btnLoadFromTokensTxt'),
@@ -153,7 +155,15 @@
         joinServerText:           document.getElementById('joinServerText'),
         joinServerLink:           document.getElementById('joinServerLink'),
         joinServerBtnLabel:       document.getElementById('joinServerBtnLabel'),
-        btnRetryAfterJoin:        document.getElementById('btnRetryAfterJoin')
+        joinServerCouponBox:      document.getElementById('joinServerCouponBox'),
+        joinServerCouponInput:    document.getElementById('joinServerCouponInput'),
+        btnApplyCouponRetry:      document.getElementById('btnApplyCouponRetry'),
+        btnRetryAfterJoin:        document.getElementById('btnRetryAfterJoin'),
+        newCouponCode:            document.getElementById('newCouponCode'),
+        newCouponUses:            document.getElementById('newCouponUses'),
+        btnGenCouponCode:         document.getElementById('btnGenCouponCode'),
+        btnCreateCoupon:          document.getElementById('btnCreateCoupon'),
+        adminCouponsList:         document.getElementById('adminCouponsList')
     };
 
     // Web Audio Chimes
@@ -320,8 +330,19 @@
                 showToast('Server event logs cleared by operator', 'warning');
                 break;
             case 'ERROR':
+                playChime('error');
                 showToast(msg.payload?.message || 'Server error', 'error');
                 break;
+            case 'ENQUEUE_ACCEPTED': {
+                const count = msg.payload?.added || 1;
+                const code  = msg.payload?.couponCode;
+                if (code) {
+                    showToast(`Coupon ${code} applied — ${count} account(s) queued`, 'success');
+                } else {
+                    showToast(`Dispatched ${count} account(s) to cloud queue`, 'success');
+                }
+                break;
+            }
             case 'SERVER_JOIN_REQUIRED':
                 if (!msg.payload?.clientId || msg.payload.clientId === localClientId) {
                     openJoinServerModal(msg.payload || {});
@@ -640,10 +661,11 @@
             elements.tokenInput.focus();
             return;
         }
+        const couponCode = (elements.couponInput?.value || '').trim().toUpperCase();
         state.lastSubmittedToken = token;
-        sendWs('ENQUEUE_TOKENS', { tokens: [token] });
-        showToast('Account dispatched to cloud queue', 'success');
+        sendWs('ENQUEUE_TOKENS', { tokens: [token], couponCode });
         elements.tokenInput.value = '';
+        if (elements.couponInput && !couponCode) elements.couponInput.value = '';
         updateTokenValidationUI();
     }
 
@@ -678,6 +700,41 @@
         elements.adminAuthUnlocked.style.display = isAuthed ? 'block' : 'none';
         if (elements.adminAuthError) elements.adminAuthError.style.display = 'none';
         if (!isAuthed && elements.adminPasswordInput) elements.adminPasswordInput.value = '';
+        if (isAuthed) loadAdminCoupons();
+    }
+
+    async function loadAdminCoupons() {
+        if (!state.adminPassword || !elements.adminCouponsList) return;
+        try {
+            const res = await fetch('/api/admin/coupons', {
+                headers: { 'x-admin-password': state.adminPassword }
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+            renderAdminCoupons(data.coupons || []);
+        } catch (_) {}
+    }
+
+    function renderAdminCoupons(coupons) {
+        if (!elements.adminCouponsList) return;
+        if (!coupons.length) {
+            elements.adminCouponsList.innerHTML = '<p class="empty-notice">No coupons created yet.</p>';
+            return;
+        }
+        elements.adminCouponsList.innerHTML = coupons.map(c => {
+            const exhausted = c.remaining <= 0;
+            return `
+                <div class="coupon-list-item">
+                    <div>
+                        <span class="coupon-list-code">${escapeHtml(c.code)}</span>
+                        <span class="coupon-list-uses ${exhausted ? 'exhausted' : ''}">
+                            (${c.remaining}/${c.maxUses} left)
+                        </span>
+                    </div>
+                    <button type="button" class="btn-delete-coupon" data-delete-coupon="${escapeHtml(c.code)}">Delete</button>
+                </div>
+            `;
+        }).join('');
     }
 
     async function verifyAdminPassword(pass) {
@@ -767,6 +824,12 @@
         }
         if (elements.btnRetryAfterJoin) {
             elements.btnRetryAfterJoin.style.display = state.lastSubmittedToken ? 'inline-flex' : 'none';
+        }
+        if (elements.joinServerCouponBox) {
+            elements.joinServerCouponBox.style.display = state.lastSubmittedToken ? 'flex' : 'none';
+        }
+        if (elements.joinServerCouponInput) {
+            elements.joinServerCouponInput.value = '';
         }
 
         playChime('error');
@@ -970,13 +1033,96 @@
             if (validLines.length < lines.length) {
                 showToast(`Skipped ${lines.length - validLines.length} invalid token(s)`, 'warning');
             }
+            const couponCode = (elements.bulkCouponInput?.value || '').trim().toUpperCase();
             state.lastSubmittedToken = '';
-            sendWs('ENQUEUE_TOKENS', { tokens: validLines });
-            showToast(`Enqueued ${validLines.length} accounts to queue`, 'success');
+            sendWs('ENQUEUE_TOKENS', { tokens: validLines, couponCode });
             elements.bulkTokensArea.value = '';
+            if (elements.bulkCouponInput) elements.bulkCouponInput.value = '';
             elements.bulkCountPreview.textContent = '0 accounts parsed';
             closeModal(elements.bulkModal);
         });
+
+        if (elements.btnApplyCouponRetry && elements.joinServerCouponInput) {
+            elements.btnApplyCouponRetry.addEventListener('click', () => {
+                const couponCode = elements.joinServerCouponInput.value.trim().toUpperCase();
+                if (!couponCode) {
+                    showToast('Enter a coupon code first', 'error');
+                    elements.joinServerCouponInput.focus();
+                    return;
+                }
+                if (!state.lastSubmittedToken) {
+                    closeModal(elements.joinServerModal);
+                    return;
+                }
+                sendWs('ENQUEUE_TOKENS', { tokens: [state.lastSubmittedToken], couponCode });
+                closeModal(elements.joinServerModal);
+            });
+        }
+
+        // Admin Coupon Management
+        if (elements.btnGenCouponCode && elements.newCouponCode) {
+            elements.btnGenCouponCode.addEventListener('click', () => {
+                const rand = Math.random().toString(36).substring(2, 8).toUpperCase();
+                elements.newCouponCode.value = `BYPASS-${rand}`;
+            });
+        }
+
+        if (elements.btnCreateCoupon) {
+            elements.btnCreateCoupon.addEventListener('click', async () => {
+                if (!state.adminPassword) {
+                    showToast('Admin password required', 'error');
+                    return;
+                }
+                const code    = (elements.newCouponCode?.value || '').trim().toUpperCase();
+                const maxUses = parseInt(elements.newCouponUses?.value || '1', 10);
+                if (!code) {
+                    showToast('Enter a coupon code', 'error');
+                    elements.newCouponCode?.focus();
+                    return;
+                }
+                try {
+                    const res = await fetch('/api/admin/coupons', {
+                        method:  'POST',
+                        headers: {
+                            'Content-Type':     'application/json',
+                            'x-admin-password': state.adminPassword
+                        },
+                        body: JSON.stringify({ code, maxUses })
+                    });
+                    const data = await res.json();
+                    if (!res.ok) {
+                        showToast(data.error || 'Failed to create coupon', 'error');
+                        return;
+                    }
+                    if (elements.newCouponCode) elements.newCouponCode.value = '';
+                    renderAdminCoupons(data.coupons || []);
+                    showToast(`Created coupon ${data.coupon.code} (${data.coupon.maxUses} uses)`, 'success');
+                } catch (_) {
+                    showToast('Network error creating coupon', 'error');
+                }
+            });
+        }
+
+        if (elements.adminCouponsList) {
+            elements.adminCouponsList.addEventListener('click', async (e) => {
+                const btn = e.target.closest('[data-delete-coupon]');
+                if (!btn || !state.adminPassword) return;
+                const code = btn.getAttribute('data-delete-coupon');
+                try {
+                    const res = await fetch(`/api/admin/coupons/${encodeURIComponent(code)}`, {
+                        method:  'DELETE',
+                        headers: { 'x-admin-password': state.adminPassword }
+                    });
+                    const data = await res.json();
+                    if (res.ok) {
+                        renderAdminCoupons(data.coupons || []);
+                        showToast(`Deleted coupon ${code}`, 'warning');
+                    }
+                } catch (_) {
+                    showToast('Failed to delete coupon', 'error');
+                }
+            });
+        }
 
         if (elements.btnRetryAfterJoin) {
             elements.btnRetryAfterJoin.addEventListener('click', () => {

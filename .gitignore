@@ -2,6 +2,7 @@ node_modules/
 .env
 stats.json
 visitors.json
+coupons.json
 tokens.txt
 tokens.json
 npm-debug.log*

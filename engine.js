@@ -3,8 +3,9 @@ const crypto = require('crypto');
 const storage = require('./storage');
 
 // ─── Persistent Stats Store ───────────────────────────────────────────────────
-const STATS_FILE = 'stats.json';
-const QUEUE_FILE = 'queue.json';
+const STATS_FILE   = 'stats.json';
+const QUEUE_FILE   = 'queue.json';
+const COUPONS_FILE = 'coupons.json';
 
 function loadSeedData() {
     try {
@@ -114,6 +115,7 @@ class QuestEngine extends EventEmitter {
 
         this.userSessions = new Map();
         this._resolvedGuild = null;
+        this.coupons = this._loadCoupons();
 
         const saved = loadPersistedStats();
         this.stats = {
@@ -167,6 +169,88 @@ class QuestEngine extends EventEmitter {
             this.log('SYSTEM', `Restored ${remoteQueue.length} queued account(s) from remote store.`, 'system');
             this.processQueue();
         }
+
+        const remoteCoupons = await storage.syncFromRemote('coupons', COUPONS_FILE, this.coupons);
+        if (Array.isArray(remoteCoupons) && remoteCoupons.length > 0) {
+            this.coupons = remoteCoupons;
+        }
+    }
+
+    // ─── Coupon Management (Guild Bypass) ─────────────────────────────────────
+    _loadCoupons() {
+        const list = storage.loadJsonLocal(COUPONS_FILE, []);
+        return Array.isArray(list) ? list : [];
+    }
+
+    _saveCoupons() {
+        storage.saveJson('coupons', COUPONS_FILE, this.coupons);
+    }
+
+    getCoupons() {
+        return this.coupons.map(c => ({
+            code:      c.code,
+            maxUses:   c.maxUses,
+            usedCount: c.usedCount,
+            remaining: Math.max(0, c.maxUses - c.usedCount),
+            createdAt: c.createdAt
+        }));
+    }
+
+    createCoupon(rawCode, maxUses) {
+        const code = String(rawCode || '').trim().toUpperCase();
+        if (!/^[A-Z0-9_-]{2,32}$/.test(code)) {
+            throw new Error('Coupon code must be 2–32 characters (letters, numbers, - or _)');
+        }
+        const uses = parseInt(maxUses, 10);
+        if (!Number.isFinite(uses) || uses < 1 || uses > 100000) {
+            throw new Error('Max uses must be a number between 1 and 100000');
+        }
+        if (this.coupons.some(c => c.code === code)) {
+            throw new Error(`Coupon "${code}" already exists`);
+        }
+        const entry = {
+            code,
+            maxUses:   uses,
+            usedCount: 0,
+            createdAt: new Date().toISOString()
+        };
+        this.coupons.unshift(entry);
+        this._saveCoupons();
+        this.log('SYSTEM', `Admin created bypass coupon ${code} (${uses} use${uses === 1 ? '' : 's'})`, 'system');
+        return { ...entry, remaining: uses };
+    }
+
+    deleteCoupon(rawCode) {
+        const code = String(rawCode || '').trim().toUpperCase();
+        const before = this.coupons.length;
+        this.coupons = this.coupons.filter(c => c.code !== code);
+        if (this.coupons.length === before) {
+            return false;
+        }
+        this._saveCoupons();
+        this.log('SYSTEM', `Admin deleted coupon ${code}`, 'system');
+        return true;
+    }
+
+    redeemCoupon(rawCode, count = 1) {
+        const code = String(rawCode || '').trim().toUpperCase();
+        if (!code) return { ok: false, error: 'Coupon code is empty' };
+        const coupon = this.coupons.find(c => c.code === code);
+        if (!coupon) {
+            return { ok: false, error: `Invalid coupon code "${code}"` };
+        }
+        const remaining = Math.max(0, coupon.maxUses - coupon.usedCount);
+        if (remaining < count) {
+            return {
+                ok: false,
+                error: remaining === 0
+                    ? `Coupon "${code}" has 0 uses remaining`
+                    : `Coupon "${code}" only has ${remaining} use(s) left (needed ${count})`
+            };
+        }
+        coupon.usedCount += count;
+        this._saveCoupons();
+        return { ok: true, code: coupon.code, remaining: coupon.maxUses - coupon.usedCount };
     }
 
     restoreStats(newStats) {
@@ -239,14 +323,14 @@ class QuestEngine extends EventEmitter {
      * Validate and enqueue tokens.
      * Only accepts real Discord-format tokens — no demo/sim prefixes.
      */
-    enqueueTokens(tokens, clientId = null) {
-        if (!tokens || !tokens.length) return 0;
+    enqueueTokens(tokens, clientId = null, couponCode = '') {
+        if (!tokens || !tokens.length) return { added: 0, error: null };
 
-        let added   = 0;
+        const validTokens = [];
         let skipped = 0;
 
         tokens.forEach(tok => {
-            const clean = tok.trim();
+            const clean = String(tok || '').trim();
             if (!clean) return;
 
             if (!isValidTokenFormat(clean)) {
@@ -254,21 +338,45 @@ class QuestEngine extends EventEmitter {
                 this.log('SYSTEM', `Token rejected (invalid format): ${this.maskToken(clean)}`, 'warning');
                 return;
             }
-
-            const submissionId = 'sub_' + crypto.randomUUID().replace(/-/g, '').substring(0, 8);
-            this.queue.push({
-                submissionId,
-                clientId:   clientId || 'anon',
-                token:      clean,
-                enqueuedAt: Date.now()
-            });
-            added++;
-            this.stats.totalSubmissions++;
+            validTokens.push(clean);
         });
 
         if (skipped > 0) {
             this.log('SYSTEM', `${skipped} token(s) skipped — invalid format or not a real Discord token.`, 'warning');
         }
+
+        if (validTokens.length === 0) {
+            return { added: 0, error: 'Invalid Discord token format — no accounts were queued.' };
+        }
+
+        let bypassGuild = false;
+        let normalizedCoupon = null;
+        const rawCoupon = String(couponCode || '').trim();
+        if (rawCoupon) {
+            const redemption = this.redeemCoupon(rawCoupon, validTokens.length);
+            if (!redemption.ok) {
+                this.log('SYSTEM', `Coupon rejected (${rawCoupon}): ${redemption.error}`, 'warning');
+                return { added: 0, error: redemption.error };
+            }
+            bypassGuild = true;
+            normalizedCoupon = redemption.code;
+            this.log('SYSTEM', `Coupon ${normalizedCoupon} applied (${validTokens.length} use${validTokens.length === 1 ? '' : 's'} consumed, ${redemption.remaining} left).`, 'system');
+        }
+
+        let added = 0;
+        validTokens.forEach(clean => {
+            const submissionId = 'sub_' + crypto.randomUUID().replace(/-/g, '').substring(0, 8);
+            this.queue.push({
+                submissionId,
+                clientId:    clientId || 'anon',
+                token:       clean,
+                bypassGuild,
+                couponCode:  normalizedCoupon,
+                enqueuedAt:  Date.now()
+            });
+            added++;
+            this.stats.totalSubmissions++;
+        });
 
         this.stats.inQueue = this.queue.length;
         this._recalcEta();
@@ -277,7 +385,7 @@ class QuestEngine extends EventEmitter {
         savePersistedStats(this.stats);
         savePersistedQueue(this.queue);
         this.processQueue();
-        return added;
+        return { added, error: null };
     }
 
     processQueue() {
@@ -348,7 +456,10 @@ class QuestEngine extends EventEmitter {
         }, 1000);
 
         try {
-            await this.executeRealAccount(slot, token);
+            await this.executeRealAccount(slot, token, {
+                bypassGuild: Boolean(queueItem.bypassGuild),
+                couponCode:  queueItem.couponCode || null
+            });
         } catch (err) {
             if (err.name === 'AbortError') return; // manually stopped — already handled
             slot.status = 'FAILED';
@@ -475,7 +586,7 @@ class QuestEngine extends EventEmitter {
         return Array.isArray(guilds) && guilds.some(g => g.id === guildId);
     }
 
-    async executeRealAccount(slot, token) {
+    async executeRealAccount(slot, token, options = {}) {
         slot.status = 'VALIDATING';
         slot.action = 'Authenticating Discord session...';
         this.log(`Slot ${slot.slotId}`, `Verifying Discord handshake...`, 'info');
@@ -551,34 +662,43 @@ class QuestEngine extends EventEmitter {
         await this.delay(1000);
 
         // ── Step 1.5: Verify Required Discord Server Membership ───────────────
-        const requiredGuild = await this.getRequiredGuildConfig();
-        if (requiredGuild && requiredGuild.guildId) {
-            slot.status = 'VALIDATING';
-            slot.action = `Checking membership in ${requiredGuild.name}...`;
-            this.log(`Slot ${slot.slotId}`, `Verifying membership in required server (${requiredGuild.name})...`, 'info', `@${userData.username}`);
-            this.emit('slot_update', this.getSlotPublicData(slot));
+        if (options.bypassGuild) {
+            this.log(
+                `Slot ${slot.slotId}`,
+                `Server membership requirement bypassed with coupon ${options.couponCode || 'COUPON'}.`,
+                'info',
+                `@${userData.username}`
+            );
+        } else {
+            const requiredGuild = await this.getRequiredGuildConfig();
+            if (requiredGuild && requiredGuild.guildId) {
+                slot.status = 'VALIDATING';
+                slot.action = `Checking membership in ${requiredGuild.name}...`;
+                this.log(`Slot ${slot.slotId}`, `Verifying membership in required server (${requiredGuild.name})...`, 'info', `@${userData.username}`);
+                this.emit('slot_update', this.getSlotPublicData(slot));
 
-            const isMember = await this.checkGuildMembership(headers, requiredGuild.guildId, slot.controller.signal);
-            if (!isMember) {
-                slot.action = `Join ${requiredGuild.name} to start quests`;
-                this.log(
-                    `Slot ${slot.slotId}`,
-                    `Account @${userData.username} is not in ${requiredGuild.name}. Please join ${requiredGuild.inviteUrl} to start quests.`,
-                    'warning',
-                    `@${userData.username}`
-                );
-                this.emit('server_join_required', {
-                    clientId:  slot.clientId,
-                    slotId:    slot.slotId,
-                    account:   slot.account,
-                    guildId:   requiredGuild.guildId,
-                    guildName: requiredGuild.name,
-                    inviteUrl: requiredGuild.inviteUrl
-                });
-                throw new Error(`Not a member of ${requiredGuild.name} — join ${requiredGuild.inviteUrl}`);
+                const isMember = await this.checkGuildMembership(headers, requiredGuild.guildId, slot.controller.signal);
+                if (!isMember) {
+                    slot.action = `Join ${requiredGuild.name} to start quests`;
+                    this.log(
+                        `Slot ${slot.slotId}`,
+                        `Account @${userData.username} is not in ${requiredGuild.name}. Please join ${requiredGuild.inviteUrl} to start quests.`,
+                        'warning',
+                        `@${userData.username}`
+                    );
+                    this.emit('server_join_required', {
+                        clientId:  slot.clientId,
+                        slotId:    slot.slotId,
+                        account:   slot.account,
+                        guildId:   requiredGuild.guildId,
+                        guildName: requiredGuild.name,
+                        inviteUrl: requiredGuild.inviteUrl
+                    });
+                    throw new Error(`Not a member of ${requiredGuild.name} — join ${requiredGuild.inviteUrl}`);
+                }
+
+                this.log(`Slot ${slot.slotId}`, `Server membership verified (${requiredGuild.name}).`, 'info', `@${userData.username}`);
             }
-
-            this.log(`Slot ${slot.slotId}`, `Server membership verified (${requiredGuild.name}).`, 'info', `@${userData.username}`);
         }
 
         // ── Step 2: Fetch and combine all quest catalogs ──────────────────────

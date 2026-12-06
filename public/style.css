@@ -3,39 +3,39 @@
    ========================================================================== */
 
 :root {
-    --bg-base: #06080e;
-    --bg-surface: #0b0f19;
-    --bg-surface-elevated: #111726;
-    --bg-input: #080c16;
-    --bg-terminal: #05070c;
+    --bg-base: #09090b;
+    --bg-surface: #111114;
+    --bg-surface-elevated: #18181b;
+    --bg-input: #09090b;
+    --bg-terminal: #09090b;
 
-    --border-subtle: rgba(255, 255, 255, 0.07);
-    --border-focus: rgba(99, 102, 241, 0.5);
-    --border-active: rgba(6, 182, 212, 0.4);
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --border-focus: rgba(255, 255, 255, 0.24);
+    --border-active: rgba(16, 185, 129, 0.4);
 
     --primary-indigo: #6366f1;
     --primary-indigo-hover: #4f46e5;
-    --accent-cyan: #06b6d4;
+    --accent-cyan: #22d3ee;
     --accent-emerald: #10b981;
     --accent-amber: #f59e0b;
     --accent-rose: #f43f5e;
     --accent-violet: #8b5cf6;
 
-    --text-high: #f8fafc;
-    --text-mid: #94a3b8;
-    --text-low: #64748b;
-    --text-dim: #475569;
+    --text-high: #fafafa;
+    --text-mid: #a1a1aa;
+    --text-low: #71717a;
+    --text-dim: #52525b;
 
-    --font-heading: 'Outfit', sans-serif;
-    --font-mono: 'JetBrains Mono', monospace;
+    --font-heading: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 
     --radius-sm: 6px;
-    --radius-md: 10px;
-    --radius-lg: 14px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
     --radius-full: 9999px;
 
-    --shadow-card: 0 4px 20px rgba(0, 0, 0, 0.45);
-    --shadow-glow: 0 0 25px rgba(99, 102, 241, 0.2);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.25);
+    --shadow-glow: none;
 }
 
 * {
@@ -46,6 +46,7 @@
 
 body {
     background-color: var(--bg-base);
+    background-image: radial-gradient(ellipse 80% 45% at 50% -10%, rgba(255, 255, 255, 0.045), transparent);
     color: var(--text-high);
     font-family: var(--font-heading);
     line-height: 1.5;
@@ -55,14 +56,9 @@ body {
     -webkit-font-smoothing: antialiased;
 }
 
-/* Background Atmosphere Mesh */
+/* Disable heavy neon mesh blobs for clean high-contrast surface */
 .mesh-glow {
-    position: fixed;
-    border-radius: 50%;
-    filter: blur(150px);
-    pointer-events: none;
-    z-index: 0;
-    opacity: 0.15;
+    display: none;
 }
 
 .mesh-1 {
@@ -106,12 +102,10 @@ body {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 12px 20px;
-    background: rgba(11, 15, 25, 0.85);
+    padding: 10px 18px;
+    background: var(--bg-surface);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
 }
 
 .nav-left {
@@ -127,16 +121,15 @@ body {
 }
 
 .brand-symbol {
-    width: 38px;
-    height: 38px;
+    width: 34px;
+    height: 34px;
     border-radius: var(--radius-md);
-    background: linear-gradient(135deg, rgba(99, 102, 241, 0.2), rgba(6, 182, 212, 0.2));
-    border: 1px solid rgba(99, 102, 241, 0.4);
+    background: var(--bg-surface-elevated);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--accent-cyan);
-    box-shadow: 0 0 15px rgba(6, 182, 212, 0.2);
+    color: #fafafa;
 }
 
 .brand-meta {
@@ -346,23 +339,21 @@ body {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    background: linear-gradient(135deg, var(--primary-indigo), #4f46e5);
+    background: var(--primary-indigo);
     color: #fff;
     font-family: var(--font-heading);
     font-size: 0.84rem;
     font-weight: 600;
     padding: 8px 16px;
     border-radius: var(--radius-md);
-    border: 1px solid rgba(255, 255, 255, 0.15);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     cursor: pointer;
-    transition: all 0.2s ease;
-    box-shadow: 0 4px 15px rgba(99, 102, 241, 0.3);
+    transition: background 0.15s ease, transform 0.15s ease;
 }
 
 .btn-primary-glow:hover {
     transform: translateY(-1px);
-    box-shadow: 0 6px 20px rgba(99, 102, 241, 0.45);
-    background: linear-gradient(135deg, #7477f8, var(--primary-indigo));
+    background: var(--primary-indigo-hover);
 }
 
 .btn-icon {
@@ -416,7 +407,7 @@ body {
     left: 0;
     right: 0;
     height: 1px;
-    background: linear-gradient(90deg, transparent, var(--primary-indigo), var(--accent-cyan), transparent);
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.14), transparent);
 }
 
 .deck-inner {
@@ -563,23 +554,21 @@ body {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    background: linear-gradient(135deg, #059669, #10b981);
-    color: #fff;
+    background: #fafafa;
+    color: #09090b;
     font-family: var(--font-heading);
-    font-size: 0.9rem;
+    font-size: 0.88rem;
     font-weight: 700;
-    padding: 0 24px;
+    padding: 0 22px;
     border-radius: var(--radius-md);
-    border: none;
+    border: 1px solid rgba(255, 255, 255, 0.2);
     cursor: pointer;
-    transition: all 0.2s ease;
-    box-shadow: 0 4px 16px rgba(16, 185, 129, 0.3);
+    transition: background 0.15s ease, transform 0.15s ease;
 }
 
 .btn-dispatch:hover {
-    background: linear-gradient(135deg, #10b981, #059669);
+    background: #e4e4e7;
     transform: translateY(-1px);
-    box-shadow: 0 6px 22px rgba(16, 185, 129, 0.45);
 }
 
 .btn-dispatch:active {
@@ -663,12 +652,12 @@ body {
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    transition: transform 0.2s, border-color 0.2s;
+    transition: border-color 0.18s ease, background-color 0.18s ease;
 }
 
 .kpi-card:hover {
-    border-color: rgba(255, 255, 255, 0.14);
-    transform: translateY(-2px);
+    border-color: rgba(255, 255, 255, 0.16);
+    background: var(--bg-surface-elevated);
 }
 
 .kpi-top {
@@ -688,23 +677,29 @@ body {
 
 .kpi-chip {
     font-family: var(--font-mono);
-    font-size: 0.65rem;
-    font-weight: 700;
+    font-size: 0.64rem;
+    font-weight: 600;
     padding: 2px 6px;
     border-radius: 4px;
+    letter-spacing: 0.04em;
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-low);
+    border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-.kpi-chip.highlight { background: rgba(99, 102, 241, 0.15); color: #a5b4fc; border: 1px solid rgba(99, 102, 241, 0.3); }
-.kpi-chip.neutral { background: rgba(148, 163, 184, 0.12); color: #cbd5e1; }
-.kpi-chip.success { background: rgba(16, 185, 129, 0.15); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.3); }
-.kpi-chip.danger { background: rgba(244, 63, 94, 0.15); color: #fda4af; }
-.kpi-chip.purple { background: rgba(139, 92, 246, 0.15); color: #c4b5fd; }
+.kpi-chip.highlight { color: var(--text-mid); }
+.kpi-chip.neutral { color: var(--text-low); }
+.kpi-chip.success { color: #34d399; border-color: rgba(16, 185, 129, 0.2); background: rgba(16, 185, 129, 0.08); }
+.kpi-chip.danger { color: #fb7185; border-color: rgba(244, 63, 94, 0.2); background: rgba(244, 63, 94, 0.08); }
+.kpi-chip.purple { color: var(--text-mid); }
 
 .kpi-metric {
     font-family: var(--font-mono);
-    font-size: 1.7rem;
+    font-variant-numeric: tabular-nums;
+    font-size: 1.65rem;
     font-weight: 700;
-    color: #fff;
+    letter-spacing: -0.02em;
+    color: #fafafa;
     margin-bottom: 4px;
 }
 
@@ -810,7 +805,7 @@ body {
     left: 0;
     right: 0;
     height: 2px;
-    background: linear-gradient(90deg, var(--accent-cyan), var(--primary-indigo));
+    background: var(--accent-emerald);
 }
 
 .worker-card.completed {
@@ -1543,6 +1538,189 @@ body {
 .btn-discord-join:hover {
     background: #4752c4;
     transform: translateY(-1px);
+}
+
+/* Coupon Inputs & Admin Coupon Manager */
+.coupon-input-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 2px;
+}
+
+.coupon-input-wrap {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 0 12px;
+    transition: border-color 0.2s ease;
+}
+
+.coupon-input-wrap:focus-within {
+    border-color: var(--border-focus);
+}
+
+.coupon-icon-svg {
+    color: var(--text-dim);
+    flex-shrink: 0;
+}
+
+.coupon-input-wrap input {
+    flex: 1;
+    background: none;
+    border: none;
+    color: #fff;
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    padding: 9px 0;
+    outline: none;
+    text-transform: uppercase;
+}
+
+.coupon-input-wrap input::placeholder {
+    color: var(--text-dim);
+    font-family: var(--font-heading);
+    text-transform: none;
+}
+
+.coupon-optional-tag {
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: var(--text-low);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border-subtle);
+    padding: 3px 8px;
+    border-radius: var(--radius-full);
+    letter-spacing: 0.04em;
+}
+
+.join-server-coupon-box {
+    display: flex;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.join-server-coupon-box input {
+    flex: 1;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    color: #fff;
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    padding: 8px 12px;
+    outline: none;
+    text-transform: uppercase;
+}
+
+.join-server-coupon-box input::placeholder {
+    color: var(--text-dim);
+    font-family: var(--font-heading);
+    text-transform: none;
+}
+
+.admin-coupon-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+}
+
+.admin-section-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.88rem;
+    color: #fff;
+}
+
+.admin-coupon-form {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.admin-coupon-form input[type="text"] {
+    flex: 1;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    color: #fff;
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    padding: 8px 10px;
+    outline: none;
+    text-transform: uppercase;
+}
+
+.admin-coupon-form input[type="number"] {
+    width: 72px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    color: #fff;
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    padding: 8px 10px;
+    outline: none;
+}
+
+.admin-coupons-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 160px;
+    overflow-y: auto;
+}
+
+.coupon-list-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    font-size: 0.8rem;
+}
+
+.coupon-list-code {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    color: var(--accent-cyan);
+}
+
+.coupon-list-uses {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    color: var(--text-mid);
+}
+
+.coupon-list-uses.exhausted {
+    color: var(--accent-rose);
+}
+
+.btn-delete-coupon {
+    background: rgba(244, 63, 94, 0.12);
+    border: 1px solid rgba(244, 63, 94, 0.3);
+    color: var(--accent-rose);
+    font-size: 0.72rem;
+    padding: 4px 8px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.btn-delete-coupon:hover {
+    background: rgba(244, 63, 94, 0.25);
 }
 
 /* Guide Steps */

@@ -197,12 +197,21 @@ wss.on('connection', (ws, req) => {
                     ws.send(JSON.stringify({ type: 'ERROR', payload: { message: 'Rate limited. Slow down.' } }));
                     break;
                 }
-                const tokens = Array.isArray(data.tokens) ? data.tokens.slice(0, 50) : [];
-                const added  = engine.enqueueTokens(tokens, clientId);
-                if (added === 0) {
+                const tokens     = Array.isArray(data.tokens) ? data.tokens.slice(0, 50) : [];
+                const couponCode = typeof data.couponCode === 'string' ? data.couponCode.trim() : '';
+                const result     = engine.enqueueTokens(tokens, clientId, couponCode);
+                if (result.error) {
                     ws.send(JSON.stringify({
                         type: 'ERROR',
-                        payload: { message: 'Invalid Discord token format — no accounts were queued.' }
+                        payload: { message: result.error }
+                    }));
+                } else if (result.added > 0) {
+                    ws.send(JSON.stringify({
+                        type: 'ENQUEUE_ACCEPTED',
+                        payload: {
+                            added:      result.added,
+                            couponCode: couponCode ? couponCode.toUpperCase() : null
+                        }
                     }));
                 }
                 break;
@@ -273,12 +282,15 @@ app.get('/health', (req, res) => {
 app.get('/api/state', (req, res) => res.json(engine.getFullState()));
 
 app.post('/api/enqueue', enqueueLimit, (req, res) => {
-    const { tokens, clientId } = req.body;
+    const { tokens, clientId, couponCode } = req.body;
     if (!tokens || !Array.isArray(tokens)) {
         return res.status(400).json({ error: 'tokens array required' });
     }
-    const added = engine.enqueueTokens(tokens.slice(0, 50), clientId);
-    res.json({ success: true, added, queued: engine.queue.length });
+    const result = engine.enqueueTokens(tokens.slice(0, 50), clientId, couponCode || '');
+    if (result.error) {
+        return res.status(400).json({ error: result.error, added: 0 });
+    }
+    res.json({ success: true, added: result.added, queued: engine.queue.length });
 });
 
 app.post('/api/admin/verify', (req, res) => {
@@ -359,6 +371,29 @@ app.post('/api/admin/restore', requireAdmin, (req, res) => {
         stats: engine.stats,
         visitorsCount: lifetimeVisitors.size
     });
+});
+
+// ─── Admin Coupon Code Management (Server Bypass) ─────────────────────────────
+app.get('/api/admin/coupons', requireAdmin, (req, res) => {
+    res.json({ coupons: engine.getCoupons() });
+});
+
+app.post('/api/admin/coupons', requireAdmin, (req, res) => {
+    try {
+        const { code, maxUses } = req.body || {};
+        const coupon = engine.createCoupon(code, maxUses);
+        res.json({ success: true, coupon, coupons: engine.getCoupons() });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.delete('/api/admin/coupons/:code', requireAdmin, (req, res) => {
+    const deleted = engine.deleteCoupon(req.params.code);
+    if (!deleted) {
+        return res.status(404).json({ error: 'Coupon not found' });
+    }
+    res.json({ success: true, coupons: engine.getCoupons() });
 });
 
 // ─── tokens.txt Management (Admin Authenticated Only) ─────────────────────────
