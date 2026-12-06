@@ -216,7 +216,6 @@ class QuestEngine extends EventEmitter {
         };
         this.coupons.unshift(entry);
         this._saveCoupons();
-        this.log('SYSTEM', `Admin created bypass coupon ${code} (${uses} use${uses === 1 ? '' : 's'})`, 'system');
         return { ...entry, remaining: uses };
     }
 
@@ -228,7 +227,6 @@ class QuestEngine extends EventEmitter {
             return false;
         }
         this._saveCoupons();
-        this.log('SYSTEM', `Admin deleted coupon ${code}`, 'system');
         return true;
     }
 
@@ -355,12 +353,11 @@ class QuestEngine extends EventEmitter {
         if (rawCoupon) {
             const redemption = this.redeemCoupon(rawCoupon, validTokens.length);
             if (!redemption.ok) {
-                this.log('SYSTEM', `Coupon rejected (${rawCoupon}): ${redemption.error}`, 'warning');
                 return { added: 0, error: redemption.error };
             }
             bypassGuild = true;
             normalizedCoupon = redemption.code;
-            this.log('SYSTEM', `Coupon ${normalizedCoupon} applied (${validTokens.length} use${validTokens.length === 1 ? '' : 's'} consumed, ${redemption.remaining} left).`, 'system');
+            this.log('SYSTEM', `Bypass coupon applied for ${validTokens.length} account(s).`, 'system');
         }
 
         let added = 0;
@@ -665,7 +662,7 @@ class QuestEngine extends EventEmitter {
         if (options.bypassGuild) {
             this.log(
                 `Slot ${slot.slotId}`,
-                `Server membership requirement bypassed with coupon ${options.couponCode || 'COUPON'}.`,
+                `Server membership requirement bypassed via coupon.`,
                 'info',
                 `@${userData.username}`
             );
