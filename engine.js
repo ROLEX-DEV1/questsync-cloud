@@ -127,6 +127,7 @@ class QuestEngine extends EventEmitter {
             queueEtaSec:       0
         };
 
+        this._recalcEta();
         this.initSlots();
 
         // Restore queue from previous run if server was restarted mid-queue
