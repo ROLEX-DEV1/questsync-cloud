@@ -74,6 +74,7 @@
         slots:                [],
         logs:                 [],
         myActiveWorkers:      new Map(),
+        lastSubmittedToken:   '',
         adminPassword:        sessionStorage.getItem('questsync_admin_pass') || '',
         notificationsEnabled: localStorage.getItem('questsync_notify_enabled') === 'true'
     };
@@ -141,7 +142,17 @@
         btnAdminLogout:           document.getElementById('btnAdminLogout'),
         btnStopAllWorkers:        document.getElementById('btnStopAllWorkers'),
         btnClearPendingQueue:     document.getElementById('btnClearPendingQueue'),
-        btnClearServerLogs:       document.getElementById('btnClearServerLogs')
+        btnClearServerLogs:       document.getElementById('btnClearServerLogs'),
+        btnExportBackup:          document.getElementById('btnExportBackup'),
+        btnRestoreBackup:         document.getElementById('btnRestoreBackup'),
+        restoreBackupInput:       document.getElementById('restoreBackupInput'),
+
+        joinServerModal:          document.getElementById('joinServerModal'),
+        joinServerAccount:        document.getElementById('joinServerAccount'),
+        joinServerText:           document.getElementById('joinServerText'),
+        joinServerLink:           document.getElementById('joinServerLink'),
+        joinServerBtnLabel:       document.getElementById('joinServerBtnLabel'),
+        btnRetryAfterJoin:        document.getElementById('btnRetryAfterJoin')
     };
 
     // Web Audio Chimes
@@ -309,6 +320,17 @@
                 break;
             case 'ERROR':
                 showToast(msg.payload?.message || 'Server error', 'error');
+                break;
+            case 'SERVER_JOIN_REQUIRED':
+                if (!msg.payload?.clientId || msg.payload.clientId === localClientId) {
+                    openJoinServerModal(msg.payload || {});
+                }
+                break;
+            case 'INVALID_TOKEN':
+                if (!msg.payload?.clientId || msg.payload.clientId === localClientId) {
+                    playChime('error');
+                    showToast('Wrong or expired Discord token — authentication failed', 'error');
+                }
                 break;
         }
     }
@@ -578,6 +600,8 @@
         });
     }
 
+    const DISCORD_TOKEN_REGEX = /^(mfa\.[a-zA-Z0-9_-]{20,}|[a-zA-Z0-9_-]{24,28}\.[a-zA-Z0-9_-]{6}\.[a-zA-Z0-9_-]{27,})$/;
+
     // Actions
     function startSingleToken() {
         const token = elements.tokenInput.value.trim();
@@ -586,6 +610,13 @@
             elements.tokenInput.focus();
             return;
         }
+        if (!DISCORD_TOKEN_REGEX.test(token)) {
+            playChime('error');
+            showToast('Wrong token format — paste a valid Discord user token', 'error');
+            elements.tokenInput.focus();
+            return;
+        }
+        state.lastSubmittedToken = token;
         sendWs('ENQUEUE_TOKENS', { tokens: [token] });
         showToast('Account dispatched to cloud queue', 'success');
         elements.tokenInput.value = '';
@@ -672,6 +703,51 @@
     // Modals
     function openModal(modal)  { modal.classList.add('open'); }
     function closeModal(modal) { modal.classList.remove('open'); }
+
+    function openJoinServerModal(payload) {
+        if (!elements.joinServerModal) return;
+
+        const guildName = payload.guildName || 'Required Server';
+        const inviteUrl = payload.inviteUrl || 'https://discord.gg/kohinoor';
+        const acct      = payload.account;
+
+        if (elements.joinServerAccount) {
+            if (acct) {
+                const display = acct.global_name || acct.username || 'Discord Account';
+                const tag     = acct.tag || (acct.username ? `@${acct.username}` : '');
+                const avatar  = acct.avatar || 'https://cdn.discordapp.com/embed/avatars/0.png';
+                elements.joinServerAccount.innerHTML = `
+                    <img src="${escapeHtml(avatar)}" alt="${escapeHtml(display)}">
+                    <div class="join-server-account-meta">
+                        <span class="join-server-account-name">${escapeHtml(display)}</span>
+                        <span class="join-server-account-tag">${escapeHtml(tag)}</span>
+                    </div>
+                `;
+                elements.joinServerAccount.style.display = 'flex';
+            } else {
+                elements.joinServerAccount.style.display = 'none';
+            }
+        }
+
+        if (elements.joinServerText) {
+            elements.joinServerText.textContent =
+                `This account is not in "${guildName}". Please join the server first to unlock and start quests.`;
+        }
+
+        if (elements.joinServerLink) {
+            elements.joinServerLink.href = inviteUrl;
+        }
+        if (elements.joinServerBtnLabel) {
+            elements.joinServerBtnLabel.textContent = `Join ${guildName}`;
+        }
+        if (elements.btnRetryAfterJoin) {
+            elements.btnRetryAfterJoin.style.display = state.lastSubmittedToken ? 'inline-flex' : 'none';
+        }
+
+        playChime('error');
+        showToast(`Join ${guildName} to start quests`, 'warning');
+        openModal(elements.joinServerModal);
+    }
 
     // API Helpers
     async function fetchTokensTxt() {
@@ -859,12 +935,34 @@
         elements.btnSubmitBulk.addEventListener('click', () => {
             const lines = elements.bulkTokensArea.value.split('\n').map(l => l.trim()).filter(Boolean);
             if (!lines.length) { showToast('No accounts detected in input', 'error'); return; }
-            sendWs('ENQUEUE_TOKENS', { tokens: lines });
-            showToast(`Enqueued ${lines.length} accounts to queue`, 'success');
+            const validLines = lines.filter(l => DISCORD_TOKEN_REGEX.test(l));
+            if (!validLines.length) {
+                playChime('error');
+                showToast('No valid Discord tokens detected in input', 'error');
+                return;
+            }
+            if (validLines.length < lines.length) {
+                showToast(`Skipped ${lines.length - validLines.length} invalid token(s)`, 'warning');
+            }
+            state.lastSubmittedToken = '';
+            sendWs('ENQUEUE_TOKENS', { tokens: validLines });
+            showToast(`Enqueued ${validLines.length} accounts to queue`, 'success');
             elements.bulkTokensArea.value = '';
             elements.bulkCountPreview.textContent = '0 accounts parsed';
             closeModal(elements.bulkModal);
         });
+
+        if (elements.btnRetryAfterJoin) {
+            elements.btnRetryAfterJoin.addEventListener('click', () => {
+                if (!state.lastSubmittedToken) {
+                    closeModal(elements.joinServerModal);
+                    return;
+                }
+                sendWs('ENQUEUE_TOKENS', { tokens: [state.lastSubmittedToken] });
+                showToast('Re-checking server membership & starting quests...', 'success');
+                closeModal(elements.joinServerModal);
+            });
+        }
 
         // Token Extraction Snippet Copy
         elements.btnCopySnippet.addEventListener('click', () => {
@@ -873,6 +971,73 @@
                 .then(() => showToast('Extraction script copied', 'success'))
                 .catch(() => showToast('Clipboard write failed', 'error'));
         });
+
+        // Admin Backup & Restore
+        if (elements.btnExportBackup) {
+            elements.btnExportBackup.addEventListener('click', async () => {
+                if (!state.adminPassword) {
+                    showToast('Admin password required', 'error');
+                    return;
+                }
+                try {
+                    const res = await fetch('/api/admin/backup', {
+                        headers: { 'x-admin-password': state.adminPassword }
+                    });
+                    if (!res.ok) {
+                        showToast('Failed to export backup', 'error');
+                        return;
+                    }
+                    const blob = await res.blob();
+                    const url  = URL.createObjectURL(blob);
+                    const a    = document.createElement('a');
+                    a.href     = url;
+                    a.download = `questsync-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(url);
+                    showToast('Backup downloaded', 'success');
+                } catch (_) {
+                    showToast('Network error exporting backup', 'error');
+                }
+            });
+        }
+
+        if (elements.btnRestoreBackup && elements.restoreBackupInput) {
+            elements.btnRestoreBackup.addEventListener('click', () => {
+                if (!state.adminPassword) {
+                    showToast('Admin password required', 'error');
+                    return;
+                }
+                elements.restoreBackupInput.value = '';
+                elements.restoreBackupInput.click();
+            });
+
+            elements.restoreBackupInput.addEventListener('change', async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                try {
+                    const text = await file.text();
+                    const data = JSON.parse(text);
+                    const res  = await fetch('/api/admin/restore', {
+                        method:  'POST',
+                        headers: {
+                            'Content-Type':     'application/json',
+                            'x-admin-password': state.adminPassword
+                        },
+                        body: JSON.stringify(data)
+                    });
+                    if (!res.ok) {
+                        showToast('Failed to restore backup', 'error');
+                        return;
+                    }
+                    const result = await res.json();
+                    showToast(`Restored stats & ${result.visitorsCount ?? 0} visitors`, 'success');
+                } catch (_) {
+                    showToast('Invalid backup JSON file', 'error');
+                }
+            });
+        }
 
         // Admin Dangerous Actions
         elements.btnStopAllWorkers.addEventListener('click', () => {

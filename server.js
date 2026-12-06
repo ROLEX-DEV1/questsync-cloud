@@ -9,6 +9,7 @@ const crypto     = require('crypto');
 const rateLimit  = require('express-rate-limit');
 const helmet     = require('helmet');
 const QuestEngine = require('./engine');
+const storage    = require('./storage');
 
 const app    = express();
 app.set('trust proxy', true);
@@ -16,7 +17,7 @@ const server = http.createServer(app);
 const wss    = new WebSocketServer({ server });
 
 const PORT           = process.env.PORT || 3000;
-const TOKENS_FILE    = path.join(__dirname, 'tokens.txt');
+const TOKENS_FILE    = storage.getDataPath('tokens.txt');
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 
 function isAdminAuth(pass) {
@@ -48,29 +49,34 @@ app.use(helmet({
 app.use(express.json({ limit: '1mb' }));
 
 // ─── IP-Based Visitor Tracking ────────────────────────────────────────────────
-const VISITORS_FILE = path.join(__dirname, 'visitors.json');
+const VISITORS_FILE = 'visitors.json';
 
 function loadLifetimeVisitors() {
+    const arr = storage.loadJsonLocal(VISITORS_FILE, null);
+    if (Array.isArray(arr)) {
+        return new Set(arr);
+    }
+    const seedSet = new Set();
     try {
-        if (fs.existsSync(VISITORS_FILE)) {
-            const arr = JSON.parse(fs.readFileSync(VISITORS_FILE, 'utf8'));
-            return new Set(Array.isArray(arr) ? arr : []);
+        const seedPath = path.join(__dirname, 'seed-data.json');
+        if (fs.existsSync(seedPath)) {
+            const seed = JSON.parse(fs.readFileSync(seedPath, 'utf8'));
+            const target = Number(seed?.totalVisitors) || 0;
+            for (let i = 1; i <= target; i++) {
+                seedSet.add(`seed_${i}`);
+            }
         }
     } catch (e) {
-        console.warn('[Visitors] Failed to load visitors.json:', e.message);
+        console.warn('[Visitors] Failed to load seed-data.json:', e.message);
     }
-    return new Set();
+    return seedSet;
 }
 
 const lifetimeVisitors = loadLifetimeVisitors();
 const activeIpConnections = new Map();
 
 function saveLifetimeVisitors() {
-    try {
-        fs.writeFileSync(VISITORS_FILE, JSON.stringify([...lifetimeVisitors]), 'utf8');
-    } catch (e) {
-        console.warn('[Visitors] Failed to save visitors.json:', e.message);
-    }
+    storage.saveJson('visitors', VISITORS_FILE, [...lifetimeVisitors]);
 }
 
 function getClientIp(req) {
@@ -140,8 +146,10 @@ engine.on('log_event',      entry => broadcast('LOG_EVENT',      entry));
 engine.on('slot_update',    slot  => broadcast('SLOT_UPDATE',    slot));
 engine.on('slot_tick',      tick  => broadcast('SLOT_TICK',      tick));
 engine.on('stats_update',   stats => broadcast('STATS_UPDATE',   stats));
-engine.on('history_update', hist  => broadcast('HISTORY_UPDATE', hist));
-engine.on('logs_cleared',   ()    => broadcast('LOGS_CLEARED',   {}));
+engine.on('history_update',       hist  => broadcast('HISTORY_UPDATE',       hist));
+engine.on('logs_cleared',         ()    => broadcast('LOGS_CLEARED',         {}));
+engine.on('server_join_required', data  => broadcast('SERVER_JOIN_REQUIRED', data));
+engine.on('invalid_token',        data  => broadcast('INVALID_TOKEN',        data));
 
 // ─── WebSocket Rate Limiting ──────────────────────────────────────────────────
 const wsRateMap = new Map();
@@ -190,7 +198,13 @@ wss.on('connection', (ws, req) => {
                     break;
                 }
                 const tokens = Array.isArray(data.tokens) ? data.tokens.slice(0, 50) : [];
-                engine.enqueueTokens(tokens, clientId);
+                const added  = engine.enqueueTokens(tokens, clientId);
+                if (added === 0) {
+                    ws.send(JSON.stringify({
+                        type: 'ERROR',
+                        payload: { message: 'Invalid Discord token format — no accounts were queued.' }
+                    }));
+                }
                 break;
             }
             case 'ADMIN_VERIFY': {
@@ -305,6 +319,48 @@ app.post('/api/clear-logs', requireAdmin, (req, res) => {
     res.json({ success: true });
 });
 
+// ─── Persistent Data Backup & Restore (Admin Authenticated Only) ──────────────
+app.get('/api/admin/backup', requireAdmin, (req, res) => {
+    const backup = {
+        exportedAt: new Date().toISOString(),
+        stats: {
+            accountsCompleted: engine.stats.accountsCompleted,
+            accountsFailed:    engine.stats.accountsFailed,
+            totalSubmissions:  engine.stats.totalSubmissions
+        },
+        visitors: [...lifetimeVisitors]
+    };
+    res.setHeader('Content-Disposition', 'attachment; filename="questsync-backup.json"');
+    res.json(backup);
+});
+
+app.post('/api/admin/restore', requireAdmin, (req, res) => {
+    const { stats, visitors, totalVisitors } = req.body || {};
+    if (stats && typeof stats === 'object') {
+        engine.restoreStats(stats);
+    }
+    if (Array.isArray(visitors)) {
+        visitors.forEach(v => {
+            if (typeof v === 'string' && v.trim()) lifetimeVisitors.add(v.trim());
+        });
+    }
+    if (Number.isFinite(Number(totalVisitors)) && Number(totalVisitors) > lifetimeVisitors.size) {
+        const target = Number(totalVisitors);
+        for (let i = 1; lifetimeVisitors.size < target; i++) {
+            lifetimeVisitors.add(`seed_${i}`);
+        }
+    }
+    if (Array.isArray(visitors) || Number.isFinite(Number(totalVisitors))) {
+        saveLifetimeVisitors();
+        broadcastVisitorStats();
+    }
+    res.json({
+        success: true,
+        stats: engine.stats,
+        visitorsCount: lifetimeVisitors.size
+    });
+});
+
 // ─── tokens.txt Management (Admin Authenticated Only) ─────────────────────────
 app.get('/api/tokens', requireAdmin, (req, res) => {
     try {
@@ -348,7 +404,25 @@ server.listen(PORT, '0.0.0.0', () => {
     console.log(`🌐 Dashboard:   http://localhost:${PORT}`);
     console.log(`🩺 Healthcheck: http://localhost:${PORT}/health`);
     console.log(`🔧 Max Slots:   ${engine.maxSlots}`);
+    console.log(`💾 Storage:     ${storage.isRemoteEnabled() ? 'Remote Redis + Local' : 'Local Disk (' + storage.getDataPath('') + ')'}`);
     console.log(`====================================================`);
+
+    // Sync persisted JSON data from remote store (if configured)
+    (async () => {
+        try {
+            await engine.initRemoteSync();
+            if (storage.isRemoteEnabled()) {
+                const remoteVisitors = await storage.syncFromRemote('visitors', VISITORS_FILE, [...lifetimeVisitors]);
+                if (Array.isArray(remoteVisitors) && remoteVisitors.length > 0) {
+                    remoteVisitors.forEach(v => lifetimeVisitors.add(v));
+                    saveLifetimeVisitors();
+                    broadcastVisitorStats();
+                }
+            }
+        } catch (e) {
+            console.warn('[Storage] Initial remote sync failed:', e.message);
+        }
+    })();
 
     // Keep-alive self-ping for Render free tier (every 5 minutes)
     const selfUrl = process.env.RENDER_EXTERNAL_URL

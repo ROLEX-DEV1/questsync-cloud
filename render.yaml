@@ -12,3 +12,11 @@ services:
         value: 5
       - key: ADMIN_PASSWORD
         generateValue: true
+      - key: REQUIRED_GUILD_ID
+        sync: false
+      - key: REQUIRED_SERVER_INVITE
+        value: https://discord.gg/kohinoor
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false

@@ -1,57 +1,51 @@
 const EventEmitter = require('events');
 const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
+const storage = require('./storage');
 
 // ─── Persistent Stats Store ───────────────────────────────────────────────────
-const STATS_FILE = path.join(__dirname, 'stats.json');
-const QUEUE_FILE = path.join(__dirname, 'queue.json');
+const STATS_FILE = 'stats.json';
+const QUEUE_FILE = 'queue.json';
 
-function loadPersistedStats() {
+function loadSeedData() {
     try {
-        if (fs.existsSync(STATS_FILE)) {
-            return JSON.parse(fs.readFileSync(STATS_FILE, 'utf8'));
+        const seedPath = require('path').join(__dirname, 'seed-data.json');
+        if (require('fs').existsSync(seedPath)) {
+            return JSON.parse(require('fs').readFileSync(seedPath, 'utf8'));
         }
     } catch (e) {
-        console.warn('[Engine] Failed to load persisted stats:', e.message);
+        console.warn('[Engine] Failed to load seed-data.json:', e.message);
     }
-    return { accountsCompleted: 0, accountsFailed: 0, totalSubmissions: 0 };
+    return null;
+}
+
+function loadPersistedStats() {
+    const fallback = loadSeedData()?.stats || { accountsCompleted: 0, accountsFailed: 0, totalSubmissions: 0 };
+    return storage.loadJsonLocal(STATS_FILE, fallback);
 }
 
 function savePersistedStats(stats) {
-    try {
-        fs.writeFileSync(STATS_FILE, JSON.stringify({
-            accountsCompleted: stats.accountsCompleted,
-            accountsFailed:    stats.accountsFailed,
-            totalSubmissions:  stats.totalSubmissions
-        }, null, 2));
-    } catch (e) {
-        console.warn('[Engine] Failed to persist stats:', e.message);
-    }
+    storage.saveJson('stats', STATS_FILE, {
+        accountsCompleted: stats.accountsCompleted,
+        accountsFailed:    stats.accountsFailed,
+        totalSubmissions:  stats.totalSubmissions
+    });
 }
 
 function loadPersistedQueue() {
-    try {
-        if (fs.existsSync(QUEUE_FILE)) {
-            const items = JSON.parse(fs.readFileSync(QUEUE_FILE, 'utf8'));
-            fs.unlinkSync(QUEUE_FILE); // consume once loaded
-            return Array.isArray(items) ? items : [];
-        }
-    } catch (e) {
-        console.warn('[Engine] Failed to load persisted queue:', e.message);
-    }
-    return [];
+    const items = storage.loadJsonLocal(QUEUE_FILE, []);
+    storage.deleteJsonLocal(QUEUE_FILE); // consume once loaded
+    return Array.isArray(items) ? items : [];
 }
 
 function savePersistedQueue(queue) {
-    try {
-        if (queue.length > 0) {
-            fs.writeFileSync(QUEUE_FILE, JSON.stringify(queue, null, 2));
-        } else if (fs.existsSync(QUEUE_FILE)) {
-            fs.unlinkSync(QUEUE_FILE);
+    if (queue.length > 0) {
+        storage.saveJson('queue', QUEUE_FILE, queue);
+    } else {
+        storage.deleteJsonLocal(QUEUE_FILE);
+        if (storage.isRemoteEnabled()) {
+            storage.saveJson('queue', QUEUE_FILE, []);
+            storage.deleteJsonLocal(QUEUE_FILE);
         }
-    } catch (e) {
-        console.warn('[Engine] Failed to persist queue:', e.message);
     }
 }
 
@@ -119,6 +113,7 @@ class QuestEngine extends EventEmitter {
         this._completionTimes = [];
 
         this.userSessions = new Map();
+        this._resolvedGuild = null;
 
         const saved = loadPersistedStats();
         this.stats = {
@@ -142,6 +137,51 @@ class QuestEngine extends EventEmitter {
             this.log('SYSTEM', `Restored ${restoredQueue.length} queued account(s) from previous session.`, 'system');
             this.processQueue();
         }
+    }
+
+    async initRemoteSync() {
+        if (!storage.isRemoteEnabled()) return;
+
+        const remoteStats = await storage.syncFromRemote('stats', STATS_FILE, {
+            accountsCompleted: this.stats.accountsCompleted,
+            accountsFailed:    this.stats.accountsFailed,
+            totalSubmissions:  this.stats.totalSubmissions
+        });
+
+        if (remoteStats && typeof remoteStats === 'object') {
+            this.stats.accountsCompleted = Math.max(this.stats.accountsCompleted, Number(remoteStats.accountsCompleted) || 0);
+            this.stats.accountsFailed    = Math.max(this.stats.accountsFailed, Number(remoteStats.accountsFailed) || 0);
+            this.stats.totalSubmissions  = Math.max(this.stats.totalSubmissions, Number(remoteStats.totalSubmissions) || 0);
+            this._recalcEta();
+            this.emit('stats_update', this.stats);
+            this.log('SYSTEM', 'Synced persistent stats from remote store.', 'system');
+        }
+
+        const remoteQueue = await storage.syncFromRemote('queue', QUEUE_FILE, null);
+        if (Array.isArray(remoteQueue) && remoteQueue.length > 0 && this.queue.length === 0) {
+            this.queue = remoteQueue;
+            this.stats.inQueue = this.queue.length;
+            this._recalcEta();
+            this.emit('stats_update', this.stats);
+            this.log('SYSTEM', `Restored ${remoteQueue.length} queued account(s) from remote store.`, 'system');
+            this.processQueue();
+        }
+    }
+
+    restoreStats(newStats) {
+        if (!newStats || typeof newStats !== 'object') return;
+        if (Number.isFinite(Number(newStats.accountsCompleted))) {
+            this.stats.accountsCompleted = Math.max(0, Number(newStats.accountsCompleted));
+        }
+        if (Number.isFinite(Number(newStats.accountsFailed))) {
+            this.stats.accountsFailed = Math.max(0, Number(newStats.accountsFailed));
+        }
+        if (Number.isFinite(Number(newStats.totalSubmissions))) {
+            this.stats.totalSubmissions = Math.max(0, Number(newStats.totalSubmissions));
+        }
+        this._recalcEta();
+        savePersistedStats(this.stats);
+        this.emit('stats_update', this.stats);
     }
 
     initSlots() {
@@ -359,6 +399,81 @@ class QuestEngine extends EventEmitter {
         }
     }
 
+    async getRequiredGuildConfig() {
+        const rawGuildId = (process.env.REQUIRED_GUILD_ID || '').trim();
+        if (rawGuildId.toLowerCase() === 'none' || rawGuildId.toLowerCase() === 'false') {
+            return null;
+        }
+
+        const inviteUrl = (process.env.REQUIRED_SERVER_INVITE || 'https://discord.gg/kohinoor').trim();
+        const customName = (process.env.REQUIRED_SERVER_NAME || '').trim();
+
+        if (rawGuildId) {
+            return {
+                guildId:   rawGuildId,
+                name:      customName || 'Required Server',
+                inviteUrl
+            };
+        }
+
+        if (!inviteUrl) return null;
+
+        if (this._resolvedGuild && this._resolvedGuild.inviteUrl === inviteUrl) {
+            return this._resolvedGuild;
+        }
+
+        const match = inviteUrl.match(/(?:discord\.gg|discord\.com\/invite)\/([a-zA-Z0-9-]+)/i);
+        if (!match) return null;
+
+        const inviteCode = match[1];
+        try {
+            const res = await fetch(`https://discord.com/api/v9/invites/${inviteCode}`, {
+                signal: AbortSignal.timeout(5000)
+            });
+            if (res.ok) {
+                const data = await res.json();
+                if (data?.guild?.id) {
+                    this._resolvedGuild = {
+                        guildId:   data.guild.id,
+                        name:      customName || data.guild.name || 'Required Server',
+                        inviteUrl
+                    };
+                    return this._resolvedGuild;
+                }
+            } else {
+                this.log('SYSTEM', `Could not resolve server invite (${inviteCode}): HTTP ${res.status}`, 'warning');
+            }
+        } catch (e) {
+            this.log('SYSTEM', `Could not resolve server invite (${inviteCode}): ${e.message}`, 'warning');
+        }
+
+        return null;
+    }
+
+    async checkGuildMembership(headers, guildId, signal) {
+        const res = await fetch('https://discord.com/api/v9/users/@me/guilds?limit=200', {
+            headers,
+            signal
+        });
+
+        if (res.status === 401) {
+            throw new Error('401 Unauthorized — Invalid Token');
+        }
+
+        if (res.status === 429) {
+            const retryAfter = res.headers.get('retry-after') || '5';
+            await this.delay(parseFloat(retryAfter) * 1000 + 500);
+            throw new Error(`Rate limited by Discord while checking server membership (retry after ${retryAfter}s)`);
+        }
+
+        if (!res.ok) {
+            throw new Error(`Failed to verify server membership (HTTP ${res.status})`);
+        }
+
+        const guilds = await res.json();
+        return Array.isArray(guilds) && guilds.some(g => g.id === guildId);
+    }
+
     async executeRealAccount(slot, token) {
         slot.status = 'VALIDATING';
         slot.action = 'Authenticating Discord session...';
@@ -381,6 +496,11 @@ class QuestEngine extends EventEmitter {
 
         if (userRes.status === 401) {
             this.log(`Slot ${slot.slotId}`, `Invalid or expired Discord user token`, 'error');
+            this.emit('invalid_token', {
+                clientId:  slot.clientId,
+                slotId:    slot.slotId,
+                tokenMask: slot.tokenMask
+            });
             throw new Error('401 Unauthorized — Invalid Token');
         }
 
@@ -428,6 +548,37 @@ class QuestEngine extends EventEmitter {
         }));
 
         await this.delay(1000);
+
+        // ── Step 1.5: Verify Required Discord Server Membership ───────────────
+        const requiredGuild = await this.getRequiredGuildConfig();
+        if (requiredGuild && requiredGuild.guildId) {
+            slot.status = 'VALIDATING';
+            slot.action = `Checking membership in ${requiredGuild.name}...`;
+            this.log(`Slot ${slot.slotId}`, `Verifying membership in required server (${requiredGuild.name})...`, 'info', `@${userData.username}`);
+            this.emit('slot_update', this.getSlotPublicData(slot));
+
+            const isMember = await this.checkGuildMembership(headers, requiredGuild.guildId, slot.controller.signal);
+            if (!isMember) {
+                slot.action = `Join ${requiredGuild.name} to start quests`;
+                this.log(
+                    `Slot ${slot.slotId}`,
+                    `Account @${userData.username} is not in ${requiredGuild.name}. Please join ${requiredGuild.inviteUrl} to start quests.`,
+                    'warning',
+                    `@${userData.username}`
+                );
+                this.emit('server_join_required', {
+                    clientId:  slot.clientId,
+                    slotId:    slot.slotId,
+                    account:   slot.account,
+                    guildId:   requiredGuild.guildId,
+                    guildName: requiredGuild.name,
+                    inviteUrl: requiredGuild.inviteUrl
+                });
+                throw new Error(`Not a member of ${requiredGuild.name} — join ${requiredGuild.inviteUrl}`);
+            }
+
+            this.log(`Slot ${slot.slotId}`, `Server membership verified (${requiredGuild.name}).`, 'info', `@${userData.username}`);
+        }
 
         // ── Step 2: Fetch and combine all quest catalogs ──────────────────────
         slot.status = 'FETCHING';
