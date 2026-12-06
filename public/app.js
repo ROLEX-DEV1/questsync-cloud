@@ -82,6 +82,7 @@
     // DOM Element Cache
     const elements = {
         tokenInput:               document.getElementById('tokenInput'),
+        tokenFormatHint:          document.getElementById('tokenFormatHint'),
         btnStartQuesting:         document.getElementById('btnStartQuesting'),
         btnToggleTokenVisibility: document.getElementById('btnToggleTokenVisibility'),
         btnSoundToggle:           document.getElementById('btnSoundToggle'),
@@ -602,6 +603,28 @@
 
     const DISCORD_TOKEN_REGEX = /^(mfa\.[a-zA-Z0-9_-]{20,}|[a-zA-Z0-9_-]{24,28}\.[a-zA-Z0-9_-]{6}\.[a-zA-Z0-9_-]{27,})$/;
 
+    function updateTokenValidationUI() {
+        const container = elements.tokenInput?.closest('.input-container');
+        const hint      = elements.tokenFormatHint;
+        const val       = (elements.tokenInput?.value || '').trim();
+
+        if (!container || !hint) return;
+        container.classList.remove('is-valid', 'is-invalid');
+        hint.classList.remove('valid', 'invalid');
+        hint.textContent = '';
+
+        if (!val) return;
+        if (DISCORD_TOKEN_REGEX.test(val)) {
+            container.classList.add('is-valid');
+            hint.classList.add('valid');
+            hint.textContent = 'Valid Discord token format detected — ready to dispatch';
+        } else {
+            container.classList.add('is-invalid');
+            hint.classList.add('invalid');
+            hint.textContent = 'Invalid token format — expected standard or mfa. Discord user token';
+        }
+    }
+
     // Actions
     function startSingleToken() {
         const token = elements.tokenInput.value.trim();
@@ -612,6 +635,7 @@
         }
         if (!DISCORD_TOKEN_REGEX.test(token)) {
             playChime('error');
+            updateTokenValidationUI();
             showToast('Wrong token format — paste a valid Discord user token', 'error');
             elements.tokenInput.focus();
             return;
@@ -620,6 +644,7 @@
         sendWs('ENQUEUE_TOKENS', { tokens: [token] });
         showToast('Account dispatched to cloud queue', 'success');
         elements.tokenInput.value = '';
+        updateTokenValidationUI();
     }
 
     function stopSlot(slotId) {
@@ -785,6 +810,7 @@
     // Event Listeners
     function setupListeners() {
         elements.btnStartQuesting.addEventListener('click', startSingleToken);
+        elements.tokenInput.addEventListener('input', updateTokenValidationUI);
         elements.tokenInput.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') startSingleToken();
         });
