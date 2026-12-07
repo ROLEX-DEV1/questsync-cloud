@@ -163,7 +163,18 @@
         newCouponUses:            document.getElementById('newCouponUses'),
         btnGenCouponCode:         document.getElementById('btnGenCouponCode'),
         btnCreateCoupon:          document.getElementById('btnCreateCoupon'),
-        adminCouponsList:         document.getElementById('adminCouponsList')
+        adminCouponsList:         document.getElementById('adminCouponsList'),
+
+        deckTabQuests:            document.getElementById('deckTabQuests'),
+        deckTabBadges:            document.getElementById('deckTabBadges'),
+        badgeTokenInput:          document.getElementById('badgeTokenInput'),
+        badgeGamesGrid:           document.getElementById('badgeGamesGrid'),
+        badgeCustomGameName:      document.getElementById('badgeCustomGameName'),
+        badgeCustomAppId:         document.getElementById('badgeCustomAppId'),
+        badgeDurationMin:         document.getElementById('badgeDurationMin'),
+        badgeCycleSec:            document.getElementById('badgeCycleSec'),
+        btnStartBadgeSession:     document.getElementById('btnStartBadgeSession'),
+        badgeSessionsList:        document.getElementById('badgeSessionsList')
     };
 
     // Web Audio Chimes
@@ -352,6 +363,17 @@
                 if (!msg.payload?.clientId || msg.payload.clientId === localClientId) {
                     playChime('error');
                     showToast('Wrong or expired Discord token — authentication failed', 'error');
+                }
+                break;
+            case 'BADGE_UPDATE':
+                if (Array.isArray(msg.payload?.sessions)) {
+                    renderBadgeSessions(msg.payload.sessions);
+                }
+                break;
+            case 'BADGE_STOPPED':
+                if (!msg.payload?.clientId || msg.payload.clientId === localClientId) {
+                    showToast(`BadgeMaxxer: ${msg.payload?.reason || 'Session ended'}`, 'info');
+                    loadBadgeSessions();
                 }
                 break;
         }
@@ -1124,6 +1146,134 @@
             });
         }
 
+        // Deck Tabs (Quest Dispatcher / BadgeMaxxer)
+        document.querySelectorAll('[data-deck-tab]').forEach(tabBtn => {
+            tabBtn.addEventListener('click', () => {
+                const target = tabBtn.getAttribute('data-deck-tab');
+                document.querySelectorAll('[data-deck-tab]').forEach(b => b.classList.remove('active'));
+                tabBtn.classList.add('active');
+                if (elements.deckTabQuests) elements.deckTabQuests.style.display = target === 'quests' ? 'flex' : 'none';
+                if (elements.deckTabBadges) elements.deckTabBadges.style.display = target === 'badges' ? 'block' : 'none';
+                if (target === 'badges') {
+                    loadBadgePresets();
+                    loadBadgeSessions();
+                }
+            });
+        });
+
+        // BadgeMaxxer: HypeSquad Buttons
+        document.querySelectorAll('.hypesquad-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const token = (elements.badgeTokenInput?.value || elements.tokenInput?.value || '').trim();
+                if (!token) {
+                    showToast('Enter a Discord token first', 'error');
+                    elements.badgeTokenInput?.focus();
+                    return;
+                }
+                const houseId = parseInt(btn.getAttribute('data-house'), 10);
+                try {
+                    const res = await fetch('/api/badges/hypesquad', {
+                        method:  'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body:    JSON.stringify({ token, houseId })
+                    });
+                    const data = await res.json();
+                    if (!res.ok) {
+                        playChime('error');
+                        showToast(data.error || 'Failed to update HypeSquad', 'error');
+                        return;
+                    }
+                    playChime('complete');
+                    showToast(`${data.username}: HypeSquad set to ${data.houseName}`, 'success');
+                } catch (_) {
+                    showToast('Network error updating HypeSquad', 'error');
+                }
+            });
+        });
+
+        // BadgeMaxxer: Game Selection Pills
+        if (elements.badgeGamesGrid) {
+            elements.badgeGamesGrid.addEventListener('click', (e) => {
+                const pill = e.target.closest('.badge-game-pill');
+                if (!pill) return;
+                const name  = pill.getAttribute('data-game-name');
+                const appId = pill.getAttribute('data-game-appid');
+                if (pill.classList.contains('selected')) {
+                    pill.classList.remove('selected');
+                    selectedBadgeGames.delete(name);
+                } else {
+                    pill.classList.add('selected');
+                    selectedBadgeGames.set(name, { name, applicationId: appId || undefined });
+                }
+            });
+        }
+
+        // BadgeMaxxer: Start Game Session
+        if (elements.btnStartBadgeSession) {
+            elements.btnStartBadgeSession.addEventListener('click', async () => {
+                const token = (elements.badgeTokenInput?.value || elements.tokenInput?.value || '').trim();
+                if (!token) {
+                    showToast('Enter a Discord token first', 'error');
+                    elements.badgeTokenInput?.focus();
+                    return;
+                }
+                const games = [...selectedBadgeGames.values()];
+                const customName  = (elements.badgeCustomGameName?.value || '').trim();
+                const customAppId = (elements.badgeCustomAppId?.value || '').trim();
+                if (customName) {
+                    games.push({ name: customName, applicationId: customAppId || undefined });
+                }
+                if (!games.length) {
+                    showToast('Select at least one game or enter a custom game name', 'error');
+                    return;
+                }
+                const durationMinutes = parseInt(elements.badgeDurationMin?.value || '30', 10);
+                const cycleSeconds    = parseInt(elements.badgeCycleSec?.value || '60', 10);
+
+                try {
+                    const res = await fetch('/api/badges/start', {
+                        method:  'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body:    JSON.stringify({
+                            token,
+                            clientId: localClientId,
+                            games,
+                            durationMinutes,
+                            cycleSeconds
+                        })
+                    });
+                    const data = await res.json();
+                    if (!res.ok) {
+                        playChime('error');
+                        showToast(data.error || 'Failed to start BadgeMaxxer session', 'error');
+                        return;
+                    }
+                    playChime('complete');
+                    showToast(`BadgeMaxxer started for ${data.session.username}`, 'success');
+                    loadBadgeSessions();
+                } catch (_) {
+                    showToast('Network error starting BadgeMaxxer session', 'error');
+                }
+            });
+        }
+
+        // BadgeMaxxer: Stop Session
+        if (elements.badgeSessionsList) {
+            elements.badgeSessionsList.addEventListener('click', async (e) => {
+                const btn = e.target.closest('[data-stop-badge]');
+                if (!btn) return;
+                const sessionId = btn.getAttribute('data-stop-badge');
+                try {
+                    await fetch('/api/badges/stop', {
+                        method:  'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body:    JSON.stringify({ sessionId, clientId: localClientId })
+                    });
+                    loadBadgeSessions();
+                } catch (_) {}
+            });
+        }
+
         if (elements.btnRetryAfterJoin) {
             elements.btnRetryAfterJoin.addEventListener('click', () => {
                 if (!state.lastSubmittedToken) {
@@ -1236,11 +1386,69 @@
         }
     }
 
+    // BadgeMaxxer Controller
+    const selectedBadgeGames = new Map();
+    let badgePresetsLoaded = false;
+
+    async function loadBadgePresets() {
+        if (badgePresetsLoaded || !elements.badgeGamesGrid) return;
+        try {
+            const res = await fetch('/api/badges/presets');
+            if (!res.ok) return;
+            const data = await res.json();
+            const games = data.games || [];
+            badgePresetsLoaded = true;
+            elements.badgeGamesGrid.innerHTML = games.map((g, idx) => `
+                <button type="button" class="badge-game-pill ${idx === 0 ? 'selected' : ''}"
+                    data-game-name="${escapeHtml(g.name)}"
+                    data-game-appid="${escapeHtml(g.applicationId || '')}">
+                    ${escapeHtml(g.name)}
+                </button>
+            `).join('');
+            if (games[0]) {
+                selectedBadgeGames.set(games[0].name, games[0]);
+            }
+        } catch (_) {}
+    }
+
+    async function loadBadgeSessions() {
+        if (!elements.badgeSessionsList) return;
+        try {
+            const res = await fetch(`/api/badges/sessions?clientId=${encodeURIComponent(localClientId)}`);
+            if (!res.ok) return;
+            const data = await res.json();
+            renderBadgeSessions(data.sessions || []);
+        } catch (_) {}
+    }
+
+    function renderBadgeSessions(sessions) {
+        if (!elements.badgeSessionsList) return;
+        if (!sessions.length) {
+            elements.badgeSessionsList.innerHTML = '';
+            return;
+        }
+        elements.badgeSessionsList.innerHTML = sessions.map(s => {
+            const minsLeft = Math.ceil((s.remainingSec || 0) / 60);
+            return `
+                <div class="badge-session-item">
+                    <div>
+                        <strong style="color:#fafafa;">${escapeHtml(s.username)}</strong>
+                        <span style="color:var(--text-mid); margin-left:8px;">Playing <strong>${escapeHtml(s.currentGame)}</strong></span>
+                        <span class="coupon-list-uses" style="margin-left:8px;">(${s.status} • ~${minsLeft}m left)</span>
+                    </div>
+                    <button type="button" class="btn-delete-coupon" data-stop-badge="${escapeHtml(s.sessionId)}">Stop</button>
+                </div>
+            `;
+        }).join('');
+    }
+
     // Bootstrap
     function init() {
         initializeWorkerFleet();
         setupListeners();
         connectWebSocket();
+        loadBadgePresets();
+        loadBadgeSessions();
     }
 
     if (document.readyState === 'loading') {

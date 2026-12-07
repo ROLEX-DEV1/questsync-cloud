@@ -93,12 +93,13 @@
                         <p>Paste your Discord token below to complete all your active video and game quests automatically. Everything runs in the cloud, so you can safely close this tab or turn off your PC while we finish them for you.</p>
                     </div>
 
-                    <div class="deck-status-strip">
-                        <span class="status-pill active">5 Concurrency Cores</span>
-                        <span class="status-pill">Memory-Only Token Session</span>
-                        <span class="status-pill">Auto-Enroll Active</span>
+                    <div class="deck-tabs" role="tablist">
+                        <button type="button" class="deck-tab active" data-deck-tab="quests">Quest Dispatcher</button>
+                        <button type="button" class="deck-tab" data-deck-tab="badges">BadgeMaxxer</button>
                     </div>
                 </div>
+
+                <div id="deckTabQuests">
 
                 <!-- Input Row -->
                 <div class="dispatch-input-row">
@@ -163,6 +164,55 @@
                         </svg>
                         <span>Batch File Manager</span>
                     </button>
+                </div>
+                </div>
+
+                <!-- BadgeMaxxer Tab -->
+                <div id="deckTabBadges" style="display: none;">
+                    <div class="badge-grid">
+                        <div class="badge-card">
+                            <div class="badge-card-head">
+                                <strong>1. Account &amp; HypeSquad House</strong>
+                                <span class="coupon-optional-tag">INSTANT</span>
+                            </div>
+                            <div class="coupon-input-wrap">
+                                <input type="password" id="badgeTokenInput" placeholder="Paste Discord user token..." autocomplete="off" spellcheck="false" style="text-transform:none;">
+                            </div>
+                            <div class="hypesquad-row">
+                                <button type="button" class="btn-subtle hypesquad-btn" data-house="1">Bravery</button>
+                                <button type="button" class="btn-subtle hypesquad-btn" data-house="2">Brilliance</button>
+                                <button type="button" class="btn-subtle hypesquad-btn" data-house="3">Balance</button>
+                                <button type="button" class="btn-subtle hypesquad-btn" data-house="0">Leave</button>
+                            </div>
+                        </div>
+
+                        <div class="badge-card">
+                            <div class="badge-card-head">
+                                <strong>2. Game Time &amp; Variety Farmer</strong>
+                                <span class="coupon-optional-tag">CLOUD GATEWAY</span>
+                            </div>
+                            <div class="badge-games-grid" id="badgeGamesGrid"></div>
+                            <div class="badge-custom-row">
+                                <input type="text" id="badgeCustomGameName" placeholder="Optional custom game name..." autocomplete="off">
+                                <input type="text" id="badgeCustomAppId" placeholder="Optional App ID..." autocomplete="off">
+                            </div>
+                            <div class="badge-controls-row">
+                                <label class="badge-num-label">
+                                    <span>Duration (min)</span>
+                                    <input type="number" id="badgeDurationMin" min="1" max="720" value="30">
+                                </label>
+                                <label class="badge-num-label">
+                                    <span>Cycle (sec)</span>
+                                    <input type="number" id="badgeCycleSec" min="15" max="600" value="60">
+                                </label>
+                                <button type="button" id="btnStartBadgeSession" class="btn-dispatch" style="padding: 10px 18px;">
+                                    Start Badge Session
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="badge-sessions-list" id="badgeSessionsList"></div>
                 </div>
             </div>
         </section>

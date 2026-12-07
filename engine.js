@@ -59,13 +59,31 @@ function isValidTokenFormat(token) {
 }
 
 // ─── Discord Headers Builder ──────────────────────────────────────────────────
+const SUPER_PROPERTIES = Buffer.from(JSON.stringify({
+    os: 'Windows',
+    browser: 'Discord Client',
+    release_channel: 'stable',
+    client_version: '1.0.9215',
+    os_version: '10.0.22631',
+    os_arch: 'x64',
+    app_arch: 'x64',
+    system_locale: 'en-US',
+    browser_user_agent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9215 Chrome/138.0.7204.251 Electron/37.6.0 Safari/537.36',
+    browser_version: '37.6.0',
+    client_build_number: 380123,
+    native_build_number: 60123,
+    client_event_source: null
+})).toString('base64');
+
 function getDiscordHeaders(token) {
     return {
         'Authorization': token.trim(),
         'Content-Type': 'application/json',
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9215 Chrome/138.0.7204.251 Electron/37.6.0 Safari/537.36',
+        'X-Super-Properties': SUPER_PROPERTIES,
         'X-Discord-Locale': 'en-US',
         'Accept-Language': 'en-US,en;q=0.9',
+        'Origin': 'https://discord.com',
         'Referer': 'https://discord.com/channels/@me'
     };
 }
@@ -784,6 +802,8 @@ class QuestEngine extends EventEmitter {
                     if (enrollRes.ok) {
                         newlyEnrolled++;
                         this.log(`Slot ${slot.slotId}`, `Auto-enrolled into quest: "${qName}"`, 'success', `@${userData.username}`);
+                    } else {
+                        this.log(`Slot ${slot.slotId}`, `Enroll warning ("${qName}"): HTTP ${enrollRes.status}`, 'warning', `@${userData.username}`);
                     }
                 } catch (e) {
                     if (e.name === 'AbortError') throw e;
@@ -877,7 +897,7 @@ class QuestEngine extends EventEmitter {
                 if (q.completed) continue;
 
                 if (q.type === 'VIDEO') {
-                    const nextTime = Math.min(q.target, Number((q.progress + 15 + Math.random() * 2).toFixed(1)));
+                    const nextTime = Math.min(q.target, Number((q.progress + 12 + Math.random() * 2).toFixed(1)));
                     try {
                         let res = await fetch(`https://discord.com/api/v9/quests/${q.id}/video-progress`, {
                             method: 'POST',
@@ -905,7 +925,7 @@ class QuestEngine extends EventEmitter {
                                                 userStatus.progress?.WATCH_VIDEO_DESKTOP?.value ??
                                                 (q.videoKey && userStatus.progress?.[q.videoKey]?.value);
 
-                            if (typeof progressVal === 'number' && progressVal > 0) {
+                            if (typeof progressVal === 'number' && progressVal >= 0) {
                                 q.progress = Math.min(q.target, Math.floor(progressVal));
                             } else {
                                 q.progress = Math.min(q.target, Math.floor(nextTime));
@@ -929,16 +949,12 @@ class QuestEngine extends EventEmitter {
                                 slot.completedQuests++;
                                 this.log(`Slot ${slot.slotId}`, `Video quest already completed: ${q.name}`, 'success', usernameTag);
                                 await this.claimQuestReward(q.id, headers, slot.controller.signal);
+                            } else if (status === 429) {
+                                const retryAfter = res.headers.get('retry-after') || '5';
+                                this.log(`Slot ${slot.slotId}`, `Video progress rate-limited (${q.name}): retry after ${retryAfter}s`, 'warning', usernameTag);
                             } else {
-                                q.progress = Math.min(q.target, Math.floor(nextTime));
-                                if (q.progress >= q.target) {
-                                    q.completed = true;
-                                    slot.completedQuests++;
-                                    this.log(`Slot ${slot.slotId}`, `Video quest reached target: ${q.name}`, 'success', usernameTag);
-                                    await this.claimQuestReward(q.id, headers, slot.controller.signal);
-                                } else {
-                                    this.log(`Slot ${slot.slotId}`, `Video progress warn (${q.name}): HTTP ${status}`, 'warning', usernameTag);
-                                }
+                                // Do NOT fake-increment q.progress on API error so we don't falsely mark incomplete video quests as done
+                                this.log(`Slot ${slot.slotId}`, `Video progress warn (${q.name}): HTTP ${status} ${errBody.slice(0, 120)}`, 'warning', usernameTag);
                             }
                         }
                     } catch (e) {

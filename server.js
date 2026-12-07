@@ -8,8 +8,9 @@ const fs         = require('fs');
 const crypto     = require('crypto');
 const rateLimit  = require('express-rate-limit');
 const helmet     = require('helmet');
-const QuestEngine = require('./engine');
-const storage    = require('./storage');
+const QuestEngine  = require('./engine');
+const BadgeManager = require('./badges');
+const storage      = require('./storage');
 
 const app    = express();
 app.set('trust proxy', true);
@@ -132,6 +133,7 @@ const enqueueLimit = rateLimit({
 const engine = new QuestEngine({
     maxSlots: parseInt(process.env.MAX_SLOTS) || 5
 });
+const badgeManager = new BadgeManager();
 
 // ─── Broadcast Helper ─────────────────────────────────────────────────────────
 function broadcast(type, payload) {
@@ -150,6 +152,8 @@ engine.on('history_update',       hist  => broadcast('HISTORY_UPDATE',       his
 engine.on('logs_cleared',         ()    => broadcast('LOGS_CLEARED',         {}));
 engine.on('server_join_required', data  => broadcast('SERVER_JOIN_REQUIRED', data));
 engine.on('invalid_token',        data  => broadcast('INVALID_TOKEN',        data));
+badgeManager.on('badge_update',   list  => broadcast('BADGE_UPDATE',         { sessions: list }));
+badgeManager.on('badge_stopped',  info  => broadcast('BADGE_STOPPED',        info));
 
 // ─── WebSocket Rate Limiting ──────────────────────────────────────────────────
 const wsRateMap = new Map();
@@ -396,6 +400,55 @@ app.delete('/api/admin/coupons/:code', requireAdmin, (req, res) => {
     res.json({ success: true, coupons: engine.getCoupons() });
 });
 
+// ─── BadgeMaxxer Integration API ──────────────────────────────────────────────
+app.get('/api/badges/presets', (req, res) => {
+    res.json({ games: badgeManager.getPresetGames() });
+});
+
+app.get('/api/badges/sessions', (req, res) => {
+    const clientId = String(req.query.clientId || '');
+    res.json({ sessions: clientId ? badgeManager.getClientSessions(clientId) : [] });
+});
+
+app.post('/api/badges/hypesquad', enqueueLimit, async (req, res) => {
+    try {
+        const { token, houseId } = req.body || {};
+        const result = await badgeManager.setHypeSquad(token, houseId);
+        res.json(result);
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.post('/api/badges/start', enqueueLimit, async (req, res) => {
+    try {
+        const { token, clientId, games, durationMinutes, cycleSeconds } = req.body || {};
+        const session = await badgeManager.startGameSession({
+            token,
+            clientId,
+            games,
+            durationMinutes,
+            cycleSeconds
+        });
+        res.json({ success: true, session });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.post('/api/badges/stop', (req, res) => {
+    const { sessionId, clientId } = req.body || {};
+    const existing = badgeManager.sessions.get(sessionId);
+    if (!existing) {
+        return res.status(404).json({ error: 'Badge session not found' });
+    }
+    if (existing.clientId && existing.clientId !== clientId && !isAdminAuth(req.headers['x-admin-password'])) {
+        return res.status(403).json({ error: 'Forbidden' });
+    }
+    badgeManager.stopSession(sessionId, 'Stopped by user');
+    res.json({ success: true });
+});
+
 // ─── tokens.txt Management (Admin Authenticated Only) ─────────────────────────
 app.get('/api/tokens', requireAdmin, (req, res) => {
     try {
@@ -426,6 +479,7 @@ app.post('/api/tokens', requireAdmin, enqueueLimit, (req, res) => {
 function shutdown(signal) {
     console.log(`\n[Server] ${signal} received — shutting down gracefully...`);
     engine.stopAll();
+    badgeManager.stopAll();
     server.close(() => { console.log('[Server] Closed.'); process.exit(0); });
     setTimeout(() => process.exit(1), 8000);
 }
