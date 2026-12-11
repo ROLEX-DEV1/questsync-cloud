@@ -166,10 +166,82 @@
         adminCouponsList:         document.getElementById('adminCouponsList')
     };
 
-    // Web Audio Chimes
+    // Web Audio Chimes & FAAHHHH Meme Sound
     let audioCtx = null;
+    let fahhhAudioAvailable = null; // null = unchecked, true/false = cached
+
+    function playFahhhSynth(ctx, now) {
+        // Noise burst for the initial "F" consonant
+        const bufSize = Math.floor(ctx.sampleRate * 0.12);
+        const noiseBuf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+        const data = noiseBuf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * 0.35;
+        const noise = ctx.createBufferSource();
+        noise.buffer = noiseBuf;
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.setValueAtTime(2200, now);
+        const nGain = ctx.createGain();
+        nGain.gain.setValueAtTime(0.18, now);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        noise.connect(hp); hp.connect(nGain); nGain.connect(ctx.destination);
+        noise.start(now); noise.stop(now + 0.12);
+
+        // Vocal "AAAHHHH" formant oscillator with dramatic pitch drop
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(195, now + 0.05);
+        osc.frequency.exponentialRampToValueAtTime(115, now + 0.95);
+
+        const f1 = ctx.createBiquadFilter();
+        f1.type = 'bandpass';
+        f1.frequency.setValueAtTime(750, now + 0.05);
+        f1.Q.setValueAtTime(3.2, now + 0.05);
+
+        const vGain = ctx.createGain();
+        vGain.gain.setValueAtTime(0.001, now);
+        vGain.gain.linearRampToValueAtTime(0.28, now + 0.09);
+        vGain.gain.exponentialRampToValueAtTime(0.001, now + 1.05);
+
+        osc.connect(f1); f1.connect(vGain); vGain.connect(ctx.destination);
+        osc.start(now + 0.04); osc.stop(now + 1.06);
+    }
+
+    function playFahhhSound() {
+        if (!state.soundEnabled) return;
+        const fallback = () => {
+            try {
+                if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                playFahhhSynth(audioCtx, audioCtx.currentTime);
+            } catch (_) {}
+        };
+
+        if (fahhhAudioAvailable === false) {
+            fallback();
+            return;
+        }
+        try {
+            const audio = new Audio('/fahhh.mp3');
+            audio.volume = 0.65;
+            audio.play()
+                .then(() => { fahhhAudioAvailable = true; })
+                .catch(() => {
+                    fahhhAudioAvailable = false;
+                    fallback();
+                });
+        } catch (_) {
+            fahhhAudioAvailable = false;
+            fallback();
+        }
+    }
+
     function playChime(type = 'complete') {
         if (!state.soundEnabled) return;
+        if (type === 'error') {
+            playFahhhSound();
+            return;
+        }
         try {
             if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
             if (audioCtx.state === 'suspended') audioCtx.resume();
@@ -491,6 +563,7 @@
             }
         } else if (slot.status === 'FAILED') {
             card.classList.add('failed');
+            playChime('error');
         }
 
         badge.className   = `worker-badge ${slot.status.toLowerCase()}`;
